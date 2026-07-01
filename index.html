@@ -92,6 +92,8 @@
   textarea.embed { width:100%; height:160px; resize:vertical; background:#0d0a16; color:#b9b2cf;
     border:1px solid rgba(255,255,255,.1); border-radius:8px; padding:10px;
     font:11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space:pre; overflow:auto; }
+  select.sel { font:inherit; font-size:12px; color:var(--ink); background:#1c1730; border:1px solid rgba(255,255,255,.1); border-radius:8px; padding:6px 9px; cursor:pointer; }
+  .sublab { font-size:10px; text-transform:uppercase; letter-spacing:.12em; color:#8f88a8; }
 
   /* glow position: 3x3 grid */
   .grid3 { display:grid; grid-template-columns:repeat(3,24px); grid-template-rows:repeat(3,24px); gap:4px; }
@@ -187,7 +189,6 @@
             <label class="toggle"><input type="checkbox" id="flip"> Flip vertical</label>
             <label class="toggle"><input type="checkbox" id="gradToggle" checked> Multi-stop gradient</label>
           </div>
-          <button class="btn" id="savePng" style="align-self:flex-start;">⬇ Save PNG</button>
         </div>
       </details>
 
@@ -211,9 +212,27 @@
       </details>
 
       <details class="sec">
-        <summary>Export embed</summary>
+        <summary>Export</summary>
         <div class="secbody">
-          <div class="hint">Self-contained HTML + JS for the current settings. Paste into any HTML / Code element (Bricks, Etch, WP block). It fills its parent's width at the chosen aspect ratio, and multiple embeds won't collide.</div>
+          <div class="sublab">Image — current frame</div>
+          <div class="field" style="flex-direction:row; flex-wrap:wrap; gap:10px; align-items:center;">
+            <select id="imgFmt" class="sel" title="Format">
+              <option value="image/png">PNG</option>
+              <option value="image/jpeg">JPG</option>
+              <option value="image/webp">WebP</option>
+            </select>
+            <select id="imgScale" class="sel" title="Resolution">
+              <option value="1">1× (display)</option>
+              <option value="2" selected>2×</option>
+              <option value="3">3×</option>
+            </select>
+            <button class="btn" id="imgExport">⬇ Export image</button>
+          </div>
+          <div class="field" id="qualField"><div class="lab"><span>Quality</span><span class="val" id="imgQualV">92%</span></div><input id="imgQual" type="range" min="30" max="100" value="92"></div>
+          <span class="hint" id="imgMsg"></span>
+
+          <div class="sublab" style="margin-top:8px;">Embed code — HTML + JS</div>
+          <div class="hint">Self-contained snippet for the current settings. Paste into any HTML / Code element (Bricks, Etch, WP block). Fills its parent's width at the chosen aspect ratio; multiple embeds won't collide.</div>
           <button class="btn" id="genEmbed">Generate &amp; copy embed code</button>
           <span class="hint" id="copyMsg"></span>
           <textarea class="embed" id="embedOut" readonly spellcheck="false" placeholder="Click “Generate” — code appears here and is copied to your clipboard."></textarea>
@@ -399,9 +418,9 @@
     for(let i=0;i<pts.length-1;i++){ const[x1,y1]=pts[i],[x2,y2]=pts[i+1]; p.quadraticCurveTo(x1,y1,(x1+x2)/2,(y1+y2)/2); }
     p.closePath(); return p;
   }
-  function makeGradient(t, flip, multi) {
-    const y0 = flip ? H*0.95 : H*0.05, y1 = flip ? H*0.05 : H*0.95;
-    const g = ctx.createLinearGradient(0,y0,0,y1);
+  function makeGradient(tctx, h, t, flip, multi) {
+    const y0 = flip ? h*0.95 : h*0.05, y1 = flip ? h*0.05 : h*0.95;
+    const g = tctx.createLinearGradient(0,y0,0,y1);
     const st = S.stops;
     if (!multi || st.length < 2) { g.addColorStop(0, st[0]||'#712dd0'); g.addColorStop(1, st[st.length-1]||'#8639d5'); return g; }
     const shift = (Math.sin(t*0.15)+1)/2 * 0.04;
@@ -412,58 +431,87 @@
     });
     return g;
   }
+  function hexA(hex,a){ const h=normHex(hex); const n=parseInt(h.slice(1),16); return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${a})`; }
 
-  const start = performance.now();
-  function frame(now) {
+  // draws the scene into any context at any size (used by both the live loop and export)
+  function drawScene(g, w, h, t, blurPx) {
     const fx=+inputs.fx.value/100, fy=+inputs.fy.value/100, goo=+inputs.goo.value/100;
-    const detail=+inputs.det.value, count=+inputs.cnt.value, speed=+inputs.spd.value/70;
-    const blur=+inputs.blur.value, glow=+inputs.glow.value/100, flip=inputs.flip.checked, multi=inputs.gradToggle.checked;
-    const t=((now-start)/1000)*speed;
+    const detail=+inputs.det.value, count=+inputs.cnt.value;
+    const glow=+inputs.glow.value/100, flip=inputs.flip.checked, multi=inputs.gradToggle.checked;
+    const cx=w/2, cy=h/2, rx=(w/2)*fx, ry=(h/2)*fy;
 
-    ctx.clearRect(0,0,W,H);
-    const cx=W/2, cy=H/2, rx=(W/2)*fx, ry=(H/2)*fy;
-
-    ctx.save();
-    ctx.filter = `blur(${blur}px)`;
-    if (count>=3){ ctx.globalAlpha=0.4; ctx.fillStyle=makeGradient(t,flip,multi);
-      ctx.fill(blobPath(cx-rx*0.12, cy, rx*1.22, ry*1.15, t+7, -t*0.04, goo, detail)); }
-    if (count>=2){ ctx.globalAlpha=0.6; ctx.fillStyle=makeGradient(t,flip,multi);
-      ctx.fill(blobPath(cx+rx*0.08, cy+H*0.02, rx*1.1, ry*1.08, t+4, -t*0.05, goo, detail)); }
-    ctx.globalAlpha=1; ctx.fillStyle=makeGradient(t,flip,multi);
-    ctx.fill(blobPath(cx, cy, rx, ry, t, t*0.08, goo, detail));
+    g.save();
+    g.filter = `blur(${blurPx}px)`;
+    if (count>=3){ g.globalAlpha=0.4; g.fillStyle=makeGradient(g,h,t,flip,multi);
+      g.fill(blobPath(cx-rx*0.12, cy, rx*1.22, ry*1.15, t+7, -t*0.04, goo, detail)); }
+    if (count>=2){ g.globalAlpha=0.6; g.fillStyle=makeGradient(g,h,t,flip,multi);
+      g.fill(blobPath(cx+rx*0.08, cy+h*0.02, rx*1.1, ry*1.08, t+4, -t*0.05, goo, detail)); }
+    g.globalAlpha=1; g.fillStyle=makeGradient(g,h,t,flip,multi);
+    g.fill(blobPath(cx, cy, rx, ry, t, t*0.08, goo, detail));
 
     if (glow>0){
-      ctx.globalCompositeOperation='lighter'; ctx.globalAlpha=glow;
+      g.globalCompositeOperation='lighter'; g.globalAlpha=glow;
       const rad = glowState.angle*Math.PI/180, d = glowState.dist;
       const gx = cx + Math.cos(rad)*rx*0.8*d;
       const gy = cy - Math.sin(rad)*ry*0.8*d;
       const spread = +inputs.spread.value/100;
       const lc = S.stops[S.stops.length-1] || '#d09ab3';
-      const core = ctx.createRadialGradient(gx,gy,0,gx,gy,Math.max(rx,ry)*0.9*spread);
+      const core = g.createRadialGradient(gx,gy,0,gx,gy,Math.max(rx,ry)*0.9*spread);
       core.addColorStop(0, hexA(lc,0.9)); core.addColorStop(0.5, hexA(S.stops[Math.floor(S.stops.length/2)]||lc,0.22)); core.addColorStop(1, hexA(lc,0));
-      ctx.fillStyle=core;
-      ctx.fill(blobPath(cx,cy,rx*0.85,ry*0.85,t,t*0.08,goo,detail));
+      g.fillStyle=core;
+      g.fill(blobPath(cx,cy,rx*0.85,ry*0.85,t,t*0.08,goo,detail));
     }
-    ctx.restore();
+    g.restore();
+  }
+
+  let lastT = 0;
+  const start = performance.now();
+  function frame(now) {
+    const t = ((now-start)/1000) * (+inputs.spd.value/70);
+    lastT = t;
+    ctx.clearRect(0,0,W,H);
+    drawScene(ctx, W, H, t, +inputs.blur.value);
     requestAnimationFrame(frame);
   }
-  function hexA(hex,a){ const h=normHex(hex); const n=parseInt(h.slice(1),16); return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${a})`; }
 
-  // ---- export ----
-  el('savePng').addEventListener('click', () => {
-    // paint background behind blob for the export (skip if transparent)
-    const out = document.createElement('canvas');
-    out.width = cv.width; out.height = cv.height;
-    const o = out.getContext('2d');
-    if (S.bg !== 'transparent') {
-      if (S.bg === 'light') { o.fillStyle='#f1edf8'; }
-      else if (S.bg === 'custom') { o.fillStyle=S.bgColor; }
-      else { o.fillStyle='#0a0812'; }
-      o.fillRect(0,0,out.width,out.height);
+  // ---- export raster image (PNG / JPG / WebP) ----
+  function paintExportBg(g, w, h, mime) {
+    if (S.bg === 'transparent') {
+      if (mime === 'image/jpeg') { g.fillStyle='#ffffff'; g.fillRect(0,0,w,h); } // JPG has no alpha
+      return; // PNG / WebP stay transparent
     }
-    o.drawImage(cv,0,0);
-    const a=document.createElement('a'); a.download='blob.png'; a.href=out.toDataURL('image/png'); a.click();
+    if (S.bg === 'dark' || S.bg === 'light') {
+      const lg = g.createLinearGradient(0,0,0,h);
+      if (S.bg==='dark'){ lg.addColorStop(0,'#100c1c'); lg.addColorStop(1,'#0a0812'); }
+      else { lg.addColorStop(0,'#ffffff'); lg.addColorStop(1,'#eae6f5'); }
+      g.fillStyle = lg;
+    } else { g.fillStyle = S.bgColor; }
+    g.fillRect(0,0,w,h);
+  }
+  el('imgExport').addEventListener('click', () => {
+    const mime = el('imgFmt').value;            // image/png | image/jpeg | image/webp
+    const F = +el('imgScale').value;            // 1 | 2 | 3
+    const q = +el('imgQual').value/100;
+    const w = Math.max(1, Math.round(W*F)), h = Math.max(1, Math.round(H*F));
+    const off = document.createElement('canvas'); off.width=w; off.height=h;
+    const octx = off.getContext('2d');
+    paintExportBg(octx, w, h, mime);
+    drawScene(octx, w, h, lastT, (+inputs.blur.value)*F);   // scale blur with resolution
+    const ext = mime==='image/jpeg'?'jpg':mime==='image/webp'?'webp':'png';
+    const msg = el('imgMsg');
+    off.toBlob(blob => {
+      if (!blob) { msg.textContent='Export failed — format unsupported by this browser'; msg.className='hint'; return; }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.download='ds-blob.'+ext; a.href=url; a.click();
+      setTimeout(()=>URL.revokeObjectURL(url), 1000);
+      msg.textContent = `✓ ${ext.toUpperCase()} · ${w}×${h}`; msg.className='hint ok';
+      setTimeout(()=>{ msg.textContent=''; }, 4000);
+    }, mime, mime==='image/png' ? undefined : q);
   });
+  // quality readout + hide it for lossless PNG
+  el('imgQual').addEventListener('input', () => el('imgQualV').textContent = el('imgQual').value+'%');
+  function syncQualVis(){ el('qualField').style.display = el('imgFmt').value==='image/png' ? 'none' : 'flex'; }
+  el('imgFmt').addEventListener('change', syncQualVis); syncQualVis();
 
   // ---- export self-contained embed ----
   function buildEmbed() {
